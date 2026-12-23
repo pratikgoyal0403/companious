@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import type { ICreateMessage } from "../types/interfaces.js";
+import { ObjectId } from "@fastify/mongodb";
 
 export const createNewMessage = async (
   fastify: FastifyInstance,
@@ -9,6 +10,7 @@ export const createNewMessage = async (
   try {
     const message = await Messages?.insertOne({
       ...messageBody,
+      conversationId: new ObjectId(messageBody.conversationId),
       createdAt: new Date(),
       updatedAt: new Date(),
     });
@@ -19,16 +21,17 @@ export const createNewMessage = async (
   }
 };
 
-export const getConversationMessages = async (
+export const getAllConversationMessages = async (
   fastify: FastifyInstance,
   conversationId: string,
 ) => {
   const Messages = fastify.mongo.db?.collection("messages");
   try {
     const messages = await Messages?.find({
-      conversationId: new Object(conversationId),
+      conversationId: new ObjectId(conversationId),
     }).toArray();
-    return messages;
+    console.log("conversation Id", messages);
+    return messages || [];
   } catch (error) {
     throw error;
   }

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 
 import {
   ArrowUp,
   Globe,
+  Loader2,
   Mic,
   Plus,
   Sparkles,
@@ -13,6 +14,7 @@ interface ChatComposerProps {
   onSubmit: (message: string) => void;
   onActionPreview: (message: string) => void;
   placeholder?: string;
+  isSending?: boolean;
 }
 
 export function ChatComposer({
@@ -21,6 +23,7 @@ export function ChatComposer({
   onSubmit,
   onActionPreview,
   placeholder = 'Message Companious...',
+  isSending = false,
 }: ChatComposerProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [webSearchEnabled, setWebSearchEnabled] = useState(false);
@@ -35,6 +38,7 @@ export function ChatComposer({
 
   const handleFormSubmit = (e?: FormEvent) => {
     e?.preventDefault();
+    if (isSending) return;
     const trimmed = value.trim();
     if (!trimmed) return;
     onSubmit(trimmed);
@@ -47,7 +51,7 @@ export function ChatComposer({
     }
   };
 
-  const canSend = value.trim().length > 0;
+  const canSend = value.trim().length > 0 && !isSending;
 
   return (
     <form onSubmit={handleFormSubmit} className="w-full">
@@ -122,15 +126,19 @@ export function ChatComposer({
             <button
               type="submit"
               disabled={!canSend}
-              aria-label="Send message"
-              title="Send message"
+              aria-label={isSending ? 'Sending message' : 'Send message'}
+              title={isSending ? 'Sending...' : 'Send message'}
               className={`inline-flex h-8 w-8 items-center justify-center rounded-full transition-all ${
                 canSend
                   ? 'bg-[#0d0d0d] text-white hover:bg-neutral-800 active:scale-95 dark:bg-white dark:text-[#0d0d0d] dark:hover:bg-neutral-200 cursor-pointer'
                   : 'bg-neutral-200 text-neutral-400 dark:bg-neutral-800 dark:text-neutral-600 cursor-not-allowed'
               }`}
             >
-              <ArrowUp className="h-4 w-4 stroke-[2.25]" />
+              {isSending ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <ArrowUp className="h-4 w-4 stroke-[2.25]" />
+              )}
             </button>
           </div>
         </div>

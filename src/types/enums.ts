@@ -1,4 +1,4 @@
 export enum MessageRoles {
-  USER = "user",
+  USER = "USER",
   MODEL = "MODEL",
 }

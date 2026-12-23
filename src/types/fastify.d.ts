@@ -1,4 +1,5 @@
 import "fastify"; // Ensures this file is treated as a module augmentation
+import type OpenAI from "openai";
 
 export interface User {
   id: string;
@@ -14,5 +15,6 @@ declare module "fastify" {
 
   interface FastifyInstance {
     genai: GoogleGenAI;
+    openai: OpenAI;
   }
 }

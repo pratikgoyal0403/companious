@@ -13,13 +13,42 @@ import geminiPlugin from "./config/genAI.config.js";
 import AppError from "./Error/appError.js";
 import ProtectedConversations from "./routes/conversation.routes.js";
 import type { IEnvVars } from "./types/interfaces.js";
+import openAIConfig from "./config/openAI.config.js";
 
 const fastify = Fastify({
   // logger: true,
 });
 
-fastify.get("/health", (req, res) => {
-  res.send({ message: "server is healthy and running at port 8k" });
+fastify.get("/health", async (req, res) => {
+  res.hijack();
+
+  res.raw.writeHead(200, {
+    connection: "Keep-Alive",
+    "content-type": "text/event-stream",
+    "Access-Control-Allow-Origin": "http://localhost:5173",
+    "access-control-allow-methods": "GET POST PUT PATCH DELETE",
+    "access-control-allow-credentials": "true",
+    "cache-control": "no-cache",
+  });
+
+  await new Promise((resolve, reject) => {
+    setTimeout(() => {
+      res.raw.write(`data: ${JSON.stringify({ text: "hello there! " })}\n\n`);
+      resolve("");
+    }, 500);
+  });
+  await new Promise((resolve, reject) => {
+    setTimeout(() => {
+      res.raw.write(
+        `data: ${JSON.stringify({ text: "how can i help you today " })}\n\n`,
+      );
+      resolve("");
+    }, 500);
+  });
+
+  res.raw.end();
+
+  // res.send({ message: "server is healthy and running at port 8k" });
 });
 
 await fastify.register(fastifyEnv, {
@@ -34,16 +63,21 @@ await fastify.register(fastifyEnv, {
       ACCESS_TOKEN_EXPIRY: { type: "string" },
       JWT_SECRET: { type: "string" },
       COOKIE_SECRET: { type: "string" },
+      OPENAI_URL: { type: "string" },
+      OPENAI_KEY: { type: "string" },
     },
   },
 });
-fastify.register(fastifyCors, {
+
+await fastify.register(fastifyCors, {
   credentials: true,
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
   origin: "http://localhost:5173",
 });
 await fastify.register(dbConnecter);
 await fastify.register(geminiPlugin);
+await fastify.register(openAIConfig);
+
 await fastify.register(fastifyJwt, {
   secret: fastify.getEnvs<IEnvVars>().JWT_SECRET,
 });
@@ -54,6 +88,7 @@ await fastify.register(fastifyCookie, {
     httpOnly: true,
   },
 });
+
 fastify.register(publicAuthRoutes);
 fastify.register(protectedAuthRoutes);
 fastify.register(refreshRoutes);
@@ -61,6 +96,7 @@ fastify.register(ProtectedConversations);
 
 fastify.setErrorHandler(
   (error: AppError, request: FastifyRequest, reply: FastifyReply) => {
+    console.log("set error handler ", error);
     reply.code(error.code).send({
       success: false,
       message: error.message || "something went wrong",

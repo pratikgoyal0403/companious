@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { useQueryClient } from '@tanstack/react-query';
+import { useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import {
+  AlertCircle,
   Check,
   ChevronDown,
   Copy,
   PanelLeftOpen,
+  RefreshCw,
   RotateCcw,
   Share,
   Sparkles,
@@ -13,17 +15,22 @@ import {
   ThumbsDown,
   ThumbsUp,
   X,
-} from 'lucide-react';
-import { ThemeToggle } from '../components/ThemeToggle';
-import { DashboardSidebar } from '../components/dashboard/DashboardSidebar';
-import { ChatComposer } from '../components/dashboard/ChatComposer';
-import { AUTH_USER_QUERY_KEY } from '../hooks/useAuth';
+} from "lucide-react";
+import { ThemeToggle } from "../components/ThemeToggle";
+import { DashboardSidebar } from "../components/dashboard/DashboardSidebar";
+import { ChatComposer } from "../components/dashboard/ChatComposer";
+import { AUTH_USER_QUERY_KEY } from "../hooks/useAuth";
 import {
   CONVERSATIONS_QUERY_KEY,
+  useConversationMessagesQuery,
   useConversationsQuery,
-} from '../hooks/useConversations';
-import { getApiErrorMessage, type AuthUser } from '../api/auth.api';
-import { MODEL_OPTIONS, PROMPT_SUGGESTIONS } from '../data/mockChats';
+  useSendMessageMutation,
+  type NormalizedMessage,
+} from "../hooks/useConversations";
+import { getApiErrorMessage, type AuthUser } from "../api/auth.api";
+import { MODEL_OPTIONS, PROMPT_SUGGESTIONS } from "../data/mockChats";
+
+type DisplayMessage = NormalizedMessage;
 
 interface DashboardPageProps {
   isDark: boolean;
@@ -36,16 +43,26 @@ export function DashboardPage({ isDark, onToggleTheme }: DashboardPageProps) {
   const cachedUser = queryClient.getQueryData<AuthUser>(AUTH_USER_QUERY_KEY);
 
   const [isSidebarOpen, setIsSidebarOpen] = useState(
-    () => window.innerWidth >= 768
+    () => window.innerWidth >= 768,
   );
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [selectedModelId, setSelectedModelId] = useState(MODEL_OPTIONS[0].id);
   const [isModelMenuOpen, setIsModelMenuOpen] = useState(false);
-  const [composerValue, setComposerValue] = useState('');
+  const [composerValue, setComposerValue] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [sessionMessagesByThread, setSessionMessagesByThread] = useState<
+    Record<string, DisplayMessage[]>
+  >({});
+  const [pendingNewMessages, setPendingNewMessages] = useState<
+    DisplayMessage[]
+  >([]);
+  const [streamingMessageId, setStreamingMessageId] = useState<string | null>(
+    null,
+  );
 
   const modelMenuRef = useRef<HTMLDivElement>(null);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const {
     data: threads = [],
@@ -54,18 +71,40 @@ export function DashboardPage({ isDark, onToggleTheme }: DashboardPageProps) {
     error: conversationsError,
     refetch: refetchConversations,
   } = useConversationsQuery();
+  const {
+    data: fetchedMessages = [],
+    isLoading: isMessagesLoading,
+    isFetching: isMessagesFetching,
+    isError: isMessagesError,
+    error: messagesError,
+    refetch: refetchMessages,
+  } = useConversationMessagesQuery(activeThreadId);
+  const sendMessageMutation = useSendMessageMutation();
 
   const activeThread =
     threads.find((thread) => thread.id === activeThreadId) ?? null;
   const selectedModel =
     MODEL_OPTIONS.find((m) => m.id === selectedModelId) ?? MODEL_OPTIONS[0];
 
-  const conversationsErrorMessage = isConversationsError
-    ? getApiErrorMessage(conversationsError, 'Failed to load conversations.')
+  const displayedMessages: DisplayMessage[] = activeThreadId
+    ? [...fetchedMessages, ...(sessionMessagesByThread[activeThreadId] ?? [])]
+    : pendingNewMessages;
+
+  const messagesErrorMessage = isMessagesError
+    ? getApiErrorMessage(messagesError, "Failed to load conversation messages.")
     : null;
 
-  const userName = cachedUser?.fullname || 'Your Workspace';
-  const userEmail = cachedUser?.email || 'you@companious.ai';
+  const isChatViewOpen =
+    activeThreadId !== null ||
+    displayedMessages.length > 0 ||
+    sendMessageMutation.isPending;
+
+  const conversationsErrorMessage = isConversationsError
+    ? getApiErrorMessage(conversationsError, "Failed to load conversations.")
+    : null;
+
+  const userName = cachedUser?.fullname || "Your Workspace";
+  const userEmail = cachedUser?.email || "you@companious.ai";
 
   useEffect(() => {
     const handleOutsideClick = (event: MouseEvent) => {
@@ -76,8 +115,8 @@ export function DashboardPage({ isDark, onToggleTheme }: DashboardPageProps) {
         setIsModelMenuOpen(false);
       }
     };
-    document.addEventListener('mousedown', handleOutsideClick);
-    return () => document.removeEventListener('mousedown', handleOutsideClick);
+    document.addEventListener("mousedown", handleOutsideClick);
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
   }, []);
 
   useEffect(() => {
@@ -86,10 +125,24 @@ export function DashboardPage({ isDark, onToggleTheme }: DashboardPageProps) {
     return () => window.clearTimeout(timer);
   }, [notice]);
 
+  const lastDisplayedContentLength =
+    displayedMessages[displayedMessages.length - 1]?.content.length ?? 0;
+
+  useEffect(() => {
+    if (isChatViewOpen) {
+      messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [
+    displayedMessages.length,
+    lastDisplayedContentLength,
+    isChatViewOpen,
+    sendMessageMutation.isPending,
+  ]);
+
   const handleLogout = () => {
     queryClient.removeQueries({ queryKey: AUTH_USER_QUERY_KEY });
     queryClient.removeQueries({ queryKey: CONVERSATIONS_QUERY_KEY });
-    navigate('/login', { replace: true });
+    navigate("/login", { replace: true });
   };
 
   const handleCopy = (id: string, text: string) => {
@@ -99,22 +152,122 @@ export function DashboardPage({ isDark, onToggleTheme }: DashboardPageProps) {
   };
 
   const handleSend = (message: string) => {
-    setNotice(
-      `Design preview only — connect your chat API to send: "${message.slice(0, 60)}${message.length > 60 ? '...' : ''}"`
+    const trimmed = message.trim();
+    if (!trimmed || sendMessageMutation.isPending) return;
+
+    const currentConversationId = activeThreadId ?? undefined;
+    const timestamp = Date.now();
+    const userMsg: DisplayMessage = {
+      id: `local-user-${timestamp}`,
+      role: "user",
+      content: trimmed,
+    };
+    const assistantMsgId = `local-assistant-${timestamp}`;
+    const assistantPlaceholder: DisplayMessage = {
+      id: assistantMsgId,
+      role: "assistant",
+      content: "",
+    };
+
+    setComposerValue("");
+    setStreamingMessageId(assistantMsgId);
+
+    const updateAssistantText = (content: string) => {
+      if (currentConversationId) {
+        setSessionMessagesByThread((prev) => ({
+          ...prev,
+          [currentConversationId]: (prev[currentConversationId] ?? []).map(
+            (msg) => (msg.id === assistantMsgId ? { ...msg, content } : msg),
+          ),
+        }));
+      } else {
+        setPendingNewMessages((prev) =>
+          prev.map((msg) =>
+            msg.id === assistantMsgId ? { ...msg, content } : msg,
+          ),
+        );
+      }
+    };
+
+    if (currentConversationId) {
+      setSessionMessagesByThread((prev) => ({
+        ...prev,
+        [currentConversationId]: [
+          ...(prev[currentConversationId] ?? []),
+          userMsg,
+          assistantPlaceholder,
+        ],
+      }));
+    } else {
+      setPendingNewMessages([userMsg, assistantPlaceholder]);
+    }
+
+    sendMessageMutation.mutate(
+      {
+        ...(currentConversationId
+          ? { conversationId: currentConversationId }
+          : {}),
+        message: trimmed,
+        onChunk: (_chunkText, fullText) => {
+          updateAssistantText(fullText);
+        },
+      },
+      {
+        onSuccess: (fullText) => {
+          const finalContent = fullText.trim()
+            ? fullText
+            : "Received an empty response.";
+          updateAssistantText(finalContent);
+          setStreamingMessageId(null);
+        },
+        onError: (error) => {
+          setStreamingMessageId(null);
+          if (currentConversationId) {
+            setSessionMessagesByThread((prev) => ({
+              ...prev,
+              [currentConversationId]: (
+                prev[currentConversationId] ?? []
+              ).filter(
+                (msg) => msg.id !== userMsg.id && msg.id !== assistantMsgId,
+              ),
+            }));
+          } else {
+            setPendingNewMessages([]);
+          }
+          setComposerValue(trimmed);
+          setNotice(
+            getApiErrorMessage(
+              error,
+              "Failed to send message. Please try again.",
+            ),
+          );
+        },
+      },
     );
-    setComposerValue('');
   };
 
   const handleNewChat = () => {
     setActiveThreadId(null);
-    setComposerValue('');
+    setPendingNewMessages([]);
+    setComposerValue("");
     if (window.innerWidth < 768) {
       setIsSidebarOpen(false);
     }
   };
 
   const handleSelectThread = (threadId: string) => {
-    setActiveThreadId(threadId);
+    setSessionMessagesByThread((prev) => {
+      if (!(threadId in prev)) return prev;
+      const next = { ...prev };
+      delete next[threadId];
+      return next;
+    });
+    setPendingNewMessages([]);
+    if (threadId === activeThreadId) {
+      void refetchMessages();
+    } else {
+      setActiveThreadId(threadId);
+    }
     if (window.innerWidth < 768) {
       setIsSidebarOpen(false);
     }
@@ -188,7 +341,7 @@ export function DashboardPage({ isDark, onToggleTheme }: DashboardPageProps) {
                 <span>{selectedModel.name}</span>
                 <ChevronDown
                   className={`h-4 w-4 text-neutral-400 transition-transform ${
-                    isModelMenuOpen ? 'rotate-180' : ''
+                    isModelMenuOpen ? "rotate-180" : ""
                   }`}
                 />
               </button>
@@ -242,7 +395,7 @@ export function DashboardPage({ isDark, onToggleTheme }: DashboardPageProps) {
               <button
                 type="button"
                 onClick={() =>
-                  setNotice('Share link preview — connect your API when ready.')
+                  setNotice("Share link preview — connect your API when ready.")
                 }
                 className="hidden h-9 items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-3 text-xs font-medium text-neutral-700 transition-colors hover:bg-neutral-100 dark:border-neutral-800 dark:bg-[#171717] dark:text-neutral-200 dark:hover:bg-neutral-800 sm:inline-flex cursor-pointer"
               >
@@ -275,7 +428,7 @@ export function DashboardPage({ isDark, onToggleTheme }: DashboardPageProps) {
         )}
 
         {/* Main workspace content */}
-        {!activeThread ? (
+        {!isChatViewOpen ? (
           <div className="flex flex-1 flex-col items-center justify-center px-4 pb-10">
             <div className="animate-fade-in-up w-full max-w-[740px] space-y-7">
               <div className="space-y-2 text-center">
@@ -295,6 +448,7 @@ export function DashboardPage({ isDark, onToggleTheme }: DashboardPageProps) {
                 onChange={setComposerValue}
                 onSubmit={handleSend}
                 onActionPreview={setNotice}
+                isSending={sendMessageMutation.isPending}
               />
 
               {/* Suggested prompt cards */}
@@ -321,126 +475,188 @@ export function DashboardPage({ isDark, onToggleTheme }: DashboardPageProps) {
           <>
             <main className="thin-scrollbar flex-1 overflow-y-auto px-4 pt-4 pb-8">
               <div className="animate-fade-in-up mx-auto max-w-[740px] space-y-6">
-                {activeThread.messages.length === 0 ? (
+                {isMessagesLoading ||
+                (isMessagesFetching && displayedMessages.length === 0) ? (
+                  <div
+                    className="space-y-6 py-4"
+                    aria-label="Loading messages"
+                  >
+                    <div className="flex justify-end">
+                      <div className="h-11 w-2/5 animate-pulse rounded-3xl bg-neutral-200/70 dark:bg-neutral-800/80" />
+                    </div>
+                    <div className="flex items-start gap-3.5">
+                      <div className="h-7 w-7 shrink-0 animate-pulse rounded-full bg-neutral-200/80 dark:bg-neutral-800" />
+                      <div className="flex-1 space-y-2.5 pt-1">
+                        <div className="h-4 w-4/5 animate-pulse rounded bg-neutral-200/70 dark:bg-neutral-800/80" />
+                        <div className="h-4 w-3/5 animate-pulse rounded bg-neutral-200/70 dark:bg-neutral-800/80" />
+                      </div>
+                    </div>
+                  </div>
+                ) : isMessagesError && displayedMessages.length === 0 ? (
+                  <div className="mx-auto my-12 max-w-md rounded-2xl border border-red-200 bg-red-50/80 p-5 text-center text-sm text-red-700 dark:border-red-500/25 dark:bg-red-500/10 dark:text-red-300">
+                    <AlertCircle className="mx-auto mb-2 h-5 w-5" />
+                    <p>{messagesErrorMessage}</p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void refetchMessages();
+                      }}
+                      className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-medium text-neutral-800 ring-1 ring-neutral-200 transition-colors hover:bg-neutral-100 dark:bg-[#1f1f1f] dark:text-neutral-100 dark:ring-neutral-700 dark:hover:bg-[#2a2a2a] cursor-pointer"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      Retry
+                    </button>
+                  </div>
+                ) : displayedMessages.length === 0 &&
+                  !sendMessageMutation.isPending ? (
                   <div className="flex flex-col items-center justify-center py-20 text-center">
                     <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-2xl border border-neutral-200 bg-white text-[#0d0d0d] dark:border-neutral-800 dark:bg-[#1a1a1a] dark:text-white">
                       <Sparkles className="h-4 w-4" />
                     </div>
                     <h2 className="text-lg font-semibold tracking-tight text-[#0d0d0d] dark:text-[#ececec]">
-                      {activeThread.title}
+                      {activeThread?.title || "New conversation"}
                     </h2>
                     <p className="mt-1 max-w-sm text-sm text-neutral-500 dark:text-neutral-400">
-                      No messages loaded for this conversation yet. Connect your messages API to display history here.
+                      No messages in this conversation yet. Send a message below
+                      to continue.
                     </p>
                   </div>
                 ) : (
-                  activeThread.messages.map((msg) => (
-                  <div
-                    key={msg.id}
-                    className={
-                      msg.role === 'user'
-                        ? 'flex justify-end'
-                        : 'flex items-start gap-3.5'
-                    }
-                  >
-                    {msg.role === 'user' ? (
-                      <div className="max-w-[82%] rounded-3xl rounded-tr-lg bg-[#f2f2f3] px-4 py-2.5 text-[14px] leading-relaxed text-[#0d0d0d] dark:bg-[#242424] dark:text-[#ececec]">
-                        {msg.content}
-                      </div>
-                    ) : (
-                      <>
-                        <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-neutral-200 bg-white text-[#0d0d0d] dark:border-neutral-800 dark:bg-[#1a1a1a] dark:text-white">
-                          <Sparkles className="h-3.5 w-3.5" />
+                  displayedMessages.map((msg) => {
+                    const isStreamingThisMsg = msg.id === streamingMessageId;
+                    return (
+                    <div
+                      key={msg.id}
+                      className={
+                        msg.role === "user"
+                          ? "flex justify-end"
+                          : "flex items-start gap-3.5"
+                      }
+                    >
+                      {msg.role === "user" ? (
+                        <div className="max-w-[82%] rounded-3xl rounded-tr-lg bg-[#f2f2f3] px-4 py-2.5 text-[14px] leading-relaxed text-[#0d0d0d] dark:bg-[#242424] dark:text-[#ececec]">
+                          {msg.content}
                         </div>
-
-                        <div className="min-w-0 flex-1 space-y-3">
-                          <div className="whitespace-pre-line text-[14px] leading-7 text-neutral-800 dark:text-neutral-200">
-                            {msg.content}
+                      ) : (
+                        <>
+                          <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-neutral-200 bg-white text-[#0d0d0d] dark:border-neutral-800 dark:bg-[#1a1a1a] dark:text-white">
+                            <Sparkles
+                              className={`h-3.5 w-3.5 ${
+                                isStreamingThisMsg ? "animate-pulse" : ""
+                              }`}
+                            />
                           </div>
 
-                          {msg.codeBlock && (
-                            <div className="overflow-hidden rounded-2xl border border-neutral-800 bg-[#0f0f10] text-neutral-100">
-                              <div className="flex items-center justify-between border-b border-white/10 bg-[#18181b] px-4 py-2 text-[11px] text-neutral-400">
-                                <span>{msg.codeBlock.language}</span>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleCopy(msg.id, msg.codeBlock!.code)
-                                  }
-                                  className="inline-flex items-center gap-1.5 text-neutral-300 transition-colors hover:text-white cursor-pointer"
-                                >
-                                  {copiedId === msg.id ? (
-                                    <>
-                                      <Check className="h-3.5 w-3.5 text-emerald-400" />
-                                      <span>Copied</span>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Copy className="h-3.5 w-3.5" />
-                                      <span>Copy code</span>
-                                    </>
-                                  )}
-                                </button>
+                          <div className="min-w-0 flex-1 space-y-3">
+                            {isStreamingThisMsg && msg.content.length === 0 ? (
+                              <div className="flex items-center gap-1.5 pt-2">
+                                <span className="h-2 w-2 animate-bounce rounded-full bg-neutral-400 [animation-delay:-0.3s] dark:bg-neutral-500" />
+                                <span className="h-2 w-2 animate-bounce rounded-full bg-neutral-400 [animation-delay:-0.15s] dark:bg-neutral-500" />
+                                <span className="h-2 w-2 animate-bounce rounded-full bg-neutral-400 dark:bg-neutral-500" />
                               </div>
-                              <pre className="thin-scrollbar overflow-x-auto p-4 text-[13px] leading-6">
-                                <code>{msg.codeBlock.code}</code>
-                              </pre>
-                            </div>
-                          )}
+                            ) : (
+                              <div className="whitespace-pre-line text-[14px] leading-7 text-neutral-800 dark:text-neutral-200">
+                                {msg.content}
+                                {isStreamingThisMsg && (
+                                  <span className="animate-blink-cursor ml-1 inline-block h-4 w-[2px] translate-y-[3px] bg-neutral-800 dark:bg-neutral-200" />
+                                )}
+                              </div>
+                            )}
 
-                          {/* Message action row */}
-                          <div className="flex items-center gap-1 pt-0.5 text-neutral-400 dark:text-neutral-500">
-                            <button
-                              type="button"
-                              aria-label="Copy response"
-                              onClick={() =>
-                                handleCopy(`msg-${msg.id}`, msg.content)
-                              }
-                              className="inline-flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover:bg-neutral-100 hover:text-neutral-800 dark:hover:bg-neutral-800 dark:hover:text-neutral-200 cursor-pointer"
-                            >
-                              {copiedId === `msg-${msg.id}` ? (
-                                <Check className="h-3.5 w-3.5 text-emerald-500" />
-                              ) : (
-                                <Copy className="h-3.5 w-3.5" />
-                              )}
-                            </button>
-                            <button
-                              type="button"
-                              aria-label="Good response"
-                              onClick={() =>
-                                setNotice('Feedback button preview — wire to API later.')
-                              }
-                              className="inline-flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover:bg-neutral-100 hover:text-neutral-800 dark:hover:bg-neutral-800 dark:hover:text-neutral-200 cursor-pointer"
-                            >
-                              <ThumbsUp className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              aria-label="Bad response"
-                              onClick={() =>
-                                setNotice('Feedback button preview — wire to API later.')
-                              }
-                              className="inline-flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover:bg-neutral-100 hover:text-neutral-800 dark:hover:bg-neutral-800 dark:hover:text-neutral-200 cursor-pointer"
-                            >
-                              <ThumbsDown className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              aria-label="Regenerate response"
-                              onClick={() =>
-                                setNotice('Regenerate preview — wire to API later.')
-                              }
-                              className="inline-flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover:bg-neutral-100 hover:text-neutral-800 dark:hover:bg-neutral-800 dark:hover:text-neutral-200 cursor-pointer"
-                            >
-                              <RotateCcw className="h-3.5 w-3.5" />
-                            </button>
+                            {msg.codeBlock && (
+                              <div className="overflow-hidden rounded-2xl border border-neutral-800 bg-[#0f0f10] text-neutral-100">
+                                <div className="flex items-center justify-between border-b border-white/10 bg-[#18181b] px-4 py-2 text-[11px] text-neutral-400">
+                                  <span>{msg.codeBlock.language}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleCopy(msg.id, msg.codeBlock!.code)
+                                    }
+                                    className="inline-flex items-center gap-1.5 text-neutral-300 transition-colors hover:text-white cursor-pointer"
+                                  >
+                                    {copiedId === msg.id ? (
+                                      <>
+                                        <Check className="h-3.5 w-3.5 text-emerald-400" />
+                                        <span>Copied</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Copy className="h-3.5 w-3.5" />
+                                        <span>Copy code</span>
+                                      </>
+                                    )}
+                                  </button>
+                                </div>
+                                <pre className="thin-scrollbar overflow-x-auto p-4 text-[13px] leading-6">
+                                  <code>{msg.codeBlock.code}</code>
+                                </pre>
+                              </div>
+                            )}
+
+                            {/* Message action row */}
+                            {!isStreamingThisMsg && (
+                            <div className="flex items-center gap-1 pt-0.5 text-neutral-400 dark:text-neutral-500">
+                              <button
+                                type="button"
+                                aria-label="Copy response"
+                                onClick={() =>
+                                  handleCopy(`msg-${msg.id}`, msg.content)
+                                }
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover:bg-neutral-100 hover:text-neutral-800 dark:hover:bg-neutral-800 dark:hover:text-neutral-200 cursor-pointer"
+                              >
+                                {copiedId === `msg-${msg.id}` ? (
+                                  <Check className="h-3.5 w-3.5 text-emerald-500" />
+                                ) : (
+                                  <Copy className="h-3.5 w-3.5" />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                aria-label="Good response"
+                                onClick={() =>
+                                  setNotice(
+                                    "Feedback button preview — wire to API later.",
+                                  )
+                                }
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover:bg-neutral-100 hover:text-neutral-800 dark:hover:bg-neutral-800 dark:hover:text-neutral-200 cursor-pointer"
+                              >
+                                <ThumbsUp className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label="Bad response"
+                                onClick={() =>
+                                  setNotice(
+                                    "Feedback button preview — wire to API later.",
+                                  )
+                                }
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover:bg-neutral-100 hover:text-neutral-800 dark:hover:bg-neutral-800 dark:hover:text-neutral-200 cursor-pointer"
+                              >
+                                <ThumbsDown className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label="Regenerate response"
+                                onClick={() =>
+                                  setNotice(
+                                    "Regenerate preview — wire to API later.",
+                                  )
+                                }
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover:bg-neutral-100 hover:text-neutral-800 dark:hover:bg-neutral-800 dark:hover:text-neutral-200 cursor-pointer"
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                            )}
                           </div>
-                        </div>
-                      </>
-                    )}
-                  </div>
-                  ))
+                        </>
+                      )}
+                    </div>
+                    );
+                  })
                 )}
+
+                <div ref={messagesEndRef} />
               </div>
             </main>
 
@@ -451,6 +667,7 @@ export function DashboardPage({ isDark, onToggleTheme }: DashboardPageProps) {
                   onChange={setComposerValue}
                   onSubmit={handleSend}
                   onActionPreview={setNotice}
+                  isSending={sendMessageMutation.isPending}
                 />
               </div>
             </div>

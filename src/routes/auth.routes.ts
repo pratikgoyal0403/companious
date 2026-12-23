@@ -11,7 +11,10 @@ import {
   userDetail,
 } from "../controllers/auth.controller.js";
 import AppError from "../Error/appError.js";
-import authHandler from "../hookHandlers/auth.handler.js";
+import {
+  authHandler,
+  refreshAuthHandler,
+} from "../hookHandlers/auth.handler.js";
 
 export function publicAuthRoutes(fastify: FastifyInstance) {
   fastify.post(
@@ -51,26 +54,12 @@ export function publicAuthRoutes(fastify: FastifyInstance) {
 }
 
 export function protectedAuthRoutes(fastify: FastifyInstance) {
-  fastify.addHook(
-    "preHandler",
-    (request: FastifyRequest, reply: FastifyReply, done) => {
-      try {
-        const decodedData = request.server.jwt.verify(
-          request.cookies.companious_access as string,
-        );
-        console.log(decodedData);
-        request.user = decodedData;
-        done();
-      } catch (error: any) {
-        throw new AppError(error?.message || "token expired", 401);
-      }
-    },
-  );
+  fastify.addHook("preHandler", authHandler);
   fastify.get("/me", userDetail);
 }
 
 export function refreshRoutes(fastify: FastifyInstance) {
-  fastify.addHook("preHandler", authHandler);
+  fastify.addHook("preHandler", refreshAuthHandler);
 
   fastify.get("/revoke-access-token", revokeAccessToken);
 }

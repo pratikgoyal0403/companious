@@ -5,8 +5,12 @@ import fastifyPlugin from "fastify-plugin";
 
 async function GenAIConnector(fastify: FastifyInstance) {
   const env = fastify.getEnvs() as IEnvVars;
-  const ai = new GoogleGenAI({ apiKey: env.GOOGLE_GEN_AI });
+
+  const ai = new GoogleGenAI({ apiKey: env.GOOGLE_API_KEY });
+
   fastify.decorate("genai", ai);
 }
 
-export default GenAIConnector;
+export default fastifyPlugin(GenAIConnector, {
+  name: "gemini-plugin",
+});

@@ -9,6 +9,7 @@ export const createNewConversation = async (
   const Conversations = fastify.mongo.db?.collection("conversations");
   try {
     const insertedConversation = await Conversations?.insertOne({
+      ...conversationBody,
       userId: new ObjectId(conversationBody.userId),
       createdAt: new Date(),
       updatedAt: new Date(),
