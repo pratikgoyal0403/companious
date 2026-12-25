@@ -35,3 +35,16 @@ export const getConversation = async (
     throw error;
   }
 };
+
+export const deleteConversationById = async (
+  fastify: FastifyInstance,
+  conversationId: string,
+) => {
+  const Conversations = fastify.mongo.db?.collection("conversations");
+  try {
+    await Conversations?.deleteOne({ _id: new ObjectId(conversationId) });
+    return true;
+  } catch (error) {
+    throw error;
+  }
+};

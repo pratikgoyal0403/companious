@@ -5,10 +5,12 @@ import type {
 } from "../types/interfaces.js";
 import {
   createNewConversation,
+  deleteConversationById,
   getConversation,
 } from "../services/conversation.service.js";
 import {
   createNewMessage,
+  deleteAllMessagesByConversation,
   getAllConversationMessages,
 } from "../services/message.service.js";
 import gemini from "../ai/gemini.js";
@@ -66,7 +68,7 @@ export const newUserMessageHandler = async (
   }
 
   try {
-    const conversation = await getConversation(request.server, conversationId);
+    // const conversation = await getConversation(request.server, conversationId);
 
     // now conversation is created now i want to fetch all the messages
     const messages = await getAllConversationMessages(
@@ -103,12 +105,14 @@ export const newUserMessageHandler = async (
       messageForLLM,
       reply.raw,
     );
-    console.log("complete response message is ", responseMessage);
-    await createNewMessage(request.server, {
-      text: responseMessage,
-      conversationId,
-      role: MessageRoles.MODEL,
-    });
+    console.log("response message ", { responseMessage });
+    if (responseMessage) {
+      await createNewMessage(request.server, {
+        text: responseMessage,
+        conversationId,
+        role: MessageRoles.MODEL,
+      });
+    }
     // after we get response from LLM we will save LLM's reply in db as well
 
     // repond to user with LLM reply
@@ -146,5 +150,22 @@ export const getConversationMessages = async (
   } catch (error) {
     console.log("error ", error);
     throw error;
+  }
+};
+
+export const deleteConversation = async (
+  request: FastifyRequest,
+  reply: FastifyReply,
+) => {
+  try {
+    const { conversationId } = request.params as { conversationId: string };
+
+    await deleteConversationById(request.server, conversationId);
+    await deleteAllMessagesByConversation(request.server, conversationId);
+    reply
+      .code(201)
+      .send({ success: true, message: "conversation deleted succesfully" });
+  } catch (error: any) {
+    throw new AppError(error?.message || "error while deleting", 400);
   }
 };

@@ -15,6 +15,7 @@ export interface IEnvVars {
   COOKIE_SECRET: string;
   OPENAI_URL: string;
   OPENAI_KEY: string;
+  TAVILY_API_KEY: string;
 }
 
 export interface ICreateConversation {

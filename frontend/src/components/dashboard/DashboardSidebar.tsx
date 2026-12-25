@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Loader2,
   LogOut,
   MessageSquare,
   MoreHorizontal,
@@ -9,6 +10,7 @@ import {
   Search,
   Settings,
   SquarePen,
+  Trash2,
   X,
 } from 'lucide-react';
 import { BrandLogo } from '../BrandLogo';
@@ -28,6 +30,8 @@ interface DashboardSidebarProps {
   onCloseMobile: () => void;
   onCollapseDesktop: () => void;
   onSelectThread: (threadId: string) => void;
+  onDeleteThread: (threadId: string) => void;
+  deletingThreadId?: string | null;
   onNewChat: () => void;
   onLogout: () => void;
   onActionPreview: (message: string) => void;
@@ -54,6 +58,8 @@ export function DashboardSidebar({
   onCloseMobile,
   onCollapseDesktop,
   onSelectThread,
+  onDeleteThread,
+  deletingThreadId = null,
   onNewChat,
   onLogout,
   onActionPreview,
@@ -61,6 +67,31 @@ export function DashboardSidebar({
   userEmail,
 }: DashboardSidebarProps) {
   const [searchQuery, setSearchQuery] = useState('');
+  const [openMenuThreadId, setOpenMenuThreadId] = useState<string | null>(null);
+  const menuContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!openMenuThreadId) return;
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (
+        menuContainerRef.current &&
+        !menuContainerRef.current.contains(event.target as Node)
+      ) {
+        setOpenMenuThreadId(null);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpenMenuThreadId(null);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [openMenuThreadId]);
 
   const filteredThreads = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -195,19 +226,26 @@ export function DashboardSidebar({
                     </p>
                     {items.map((thread) => {
                       const isActive = thread.id === activeThreadId;
+                      const isMenuOpen = openMenuThreadId === thread.id;
+                      const isDeleting = deletingThreadId === thread.id;
                       return (
                         <div
                           key={thread.id}
+                          ref={isMenuOpen ? menuContainerRef : undefined}
                           className={`group relative flex items-center rounded-lg transition-colors ${
-                            isActive
+                            isActive || isMenuOpen
                               ? 'bg-neutral-200/80 text-[#0d0d0d] dark:bg-[#242424] dark:text-white'
                               : 'text-neutral-700 hover:bg-neutral-200/50 dark:text-neutral-300 dark:hover:bg-[#1e1e1e]'
                           }`}
                         >
                           <button
                             type="button"
-                            onClick={() => onSelectThread(thread.id)}
-                            className="flex min-w-0 flex-1 items-center gap-2 px-2.5 py-2 text-left text-[13px] cursor-pointer"
+                            onClick={() => {
+                              setOpenMenuThreadId(null);
+                              onSelectThread(thread.id);
+                            }}
+                            disabled={isDeleting}
+                            className="flex min-w-0 flex-1 items-center gap-2 px-2.5 py-2 text-left text-[13px] disabled:opacity-60 cursor-pointer"
                           >
                             <MessageSquare className="h-3.5 w-3.5 shrink-0 opacity-45" />
                             <span className="truncate">{thread.title}</span>
@@ -216,20 +254,48 @@ export function DashboardSidebar({
                           <button
                             type="button"
                             aria-label={`Options for ${thread.title}`}
+                            aria-haspopup="menu"
+                            aria-expanded={isMenuOpen}
+                            disabled={isDeleting}
                             onClick={(e) => {
                               e.stopPropagation();
-                              onActionPreview(
-                                'Chat actions menu (rename/delete) — connect your API when ready.'
+                              setOpenMenuThreadId((prev) =>
+                                prev === thread.id ? null : thread.id
                               );
                             }}
                             className={`mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-opacity hover:bg-neutral-300/60 hover:text-neutral-800 dark:hover:bg-neutral-700/60 dark:hover:text-white cursor-pointer ${
-                              isActive
+                              isActive || isMenuOpen || isDeleting
                                 ? 'opacity-100'
                                 : 'opacity-0 group-hover:opacity-100 focus:opacity-100'
                             }`}
                           >
-                            <MoreHorizontal className="h-4 w-4" />
+                            {isDeleting ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <MoreHorizontal className="h-4 w-4" />
+                            )}
                           </button>
+
+                          {isMenuOpen && (
+                            <div
+                              role="menu"
+                              className="animate-fade-in-up absolute top-9 right-1 z-50 w-36 rounded-xl border border-neutral-200 bg-white p-1 shadow-lg shadow-black/10 dark:border-neutral-800 dark:bg-[#1f1f1f] dark:shadow-black/50"
+                            >
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setOpenMenuThreadId(null);
+                                  onDeleteThread(thread.id);
+                                }}
+                                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-red-600 transition-colors hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-500/10 cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                <span>Delete</span>
+                              </button>
+                            </div>
+                          )}
                         </div>
                       );
                     })}

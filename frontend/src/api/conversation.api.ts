@@ -67,6 +67,11 @@ export interface NewMessageResponse {
   };
 }
 
+export interface DeleteConversationResponse {
+  success: boolean;
+  message: string;
+}
+
 const extractDataFrames = (
   buffer: string,
   flush = false,
@@ -131,6 +136,15 @@ export const getConversationMessages = async (
     `/conversation/${encodeURIComponent(conversationId)}/messages`,
   );
   return Array.isArray(data?.data) ? data.data : [];
+};
+
+export const deleteConversation = async (
+  conversationId: string,
+): Promise<DeleteConversationResponse> => {
+  const { data } = await api.delete<DeleteConversationResponse>(
+    `/conversation/${encodeURIComponent(conversationId)}`,
+  );
+  return data;
 };
 
 export const sendNewMessage = async (

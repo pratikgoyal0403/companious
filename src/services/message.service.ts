@@ -36,3 +36,18 @@ export const getAllConversationMessages = async (
     throw error;
   }
 };
+
+export const deleteAllMessagesByConversation = async (
+  fastify: FastifyInstance,
+  conversationId: string,
+) => {
+  const Messages = fastify.mongo.db?.collection("messages");
+  try {
+    const messages = await Messages?.deleteMany({
+      conversationId: new ObjectId(conversationId),
+    });
+    return true;
+  } catch (error) {
+    throw error;
+  }
+};

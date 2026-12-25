@@ -1,11 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  deleteConversation,
   getConversationMessages,
   getConversations,
   sendNewMessage,
   type ConversationDocument,
   type ConversationMessage,
   type ConversationMessageDocument,
+  type DeleteConversationResponse,
   type NewMessageStreamParams,
 } from "../api/conversation.api";
 
@@ -131,7 +133,35 @@ export function useSendMessageMutation() {
     mutationKey: ["conversations", "new-message"],
     mutationFn: sendNewMessage,
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: CONVERSATIONS_QUERY_KEY });
+      void queryClient.invalidateQueries({
+        queryKey: CONVERSATIONS_QUERY_KEY,
+        exact: true,
+      });
+    },
+  });
+}
+
+export function useDeleteConversationMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation<DeleteConversationResponse, unknown, string>({
+    mutationKey: ["conversations", "delete"],
+    mutationFn: deleteConversation,
+    onSuccess: (_data, conversationId) => {
+      queryClient.removeQueries({
+        queryKey: conversationMessagesQueryKey(conversationId),
+      });
+      queryClient.setQueryData<ConversationDocument[]>(
+        CONVERSATIONS_QUERY_KEY,
+        (old) =>
+          Array.isArray(old)
+            ? old.filter((doc) => String(doc._id) !== conversationId)
+            : old,
+      );
+      void queryClient.invalidateQueries({
+        queryKey: CONVERSATIONS_QUERY_KEY,
+        exact: true,
+      });
     },
   });
 }

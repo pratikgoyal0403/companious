@@ -6,6 +6,7 @@ import {
   Check,
   ChevronDown,
   Copy,
+  Loader2,
   PanelLeftOpen,
   RefreshCw,
   RotateCcw,
@@ -18,15 +19,22 @@ import {
 } from "lucide-react";
 import { ThemeToggle } from "../components/ThemeToggle";
 import { DashboardSidebar } from "../components/dashboard/DashboardSidebar";
-import { ChatComposer } from "../components/dashboard/ChatComposer";
+import {
+  ChatComposer,
+  type AttachedFileState,
+} from "../components/dashboard/ChatComposer";
 import { AUTH_USER_QUERY_KEY } from "../hooks/useAuth";
 import {
   CONVERSATIONS_QUERY_KEY,
+  conversationMessagesQueryKey,
   useConversationMessagesQuery,
   useConversationsQuery,
+  useDeleteConversationMutation,
   useSendMessageMutation,
   type NormalizedMessage,
 } from "../hooks/useConversations";
+import { useUploadFileMutation } from "../hooks/useUpload";
+import type { ConversationMessageDocument } from "../api/conversation.api";
 import { getApiErrorMessage, type AuthUser } from "../api/auth.api";
 import { MODEL_OPTIONS, PROMPT_SUGGESTIONS } from "../data/mockChats";
 
@@ -60,6 +68,13 @@ export function DashboardPage({ isDark, onToggleTheme }: DashboardPageProps) {
   const [streamingMessageId, setStreamingMessageId] = useState<string | null>(
     null,
   );
+  const [threadPendingDelete, setThreadPendingDelete] = useState<{
+    id: string;
+    title: string;
+  } | null>(null);
+  const [attachedFile, setAttachedFile] = useState<AttachedFileState | null>(
+    null,
+  );
 
   const modelMenuRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -80,6 +95,8 @@ export function DashboardPage({ isDark, onToggleTheme }: DashboardPageProps) {
     refetch: refetchMessages,
   } = useConversationMessagesQuery(activeThreadId);
   const sendMessageMutation = useSendMessageMutation();
+  const deleteConversationMutation = useDeleteConversationMutation();
+  const uploadFileMutation = useUploadFileMutation();
 
   const activeThread =
     threads.find((thread) => thread.id === activeThreadId) ?? null;
@@ -217,8 +234,38 @@ export function DashboardPage({ isDark, onToggleTheme }: DashboardPageProps) {
           const finalContent = fullText.trim()
             ? fullText
             : "Received an empty response.";
-          updateAssistantText(finalContent);
           setStreamingMessageId(null);
+
+          if (currentConversationId) {
+            queryClient.setQueryData<ConversationMessageDocument[]>(
+              conversationMessagesQueryKey(currentConversationId),
+              (old = []) => [
+                ...old,
+                {
+                  _id: userMsg.id,
+                  conversationId: currentConversationId,
+                  role: "USER",
+                  text: trimmed,
+                },
+                {
+                  _id: assistantMsgId,
+                  conversationId: currentConversationId,
+                  role: "MODEL",
+                  text: finalContent,
+                },
+              ],
+            );
+            setSessionMessagesByThread((prev) => ({
+              ...prev,
+              [currentConversationId]: (
+                prev[currentConversationId] ?? []
+              ).filter(
+                (msg) => msg.id !== userMsg.id && msg.id !== assistantMsgId,
+              ),
+            }));
+          } else {
+            updateAssistantText(finalContent);
+          }
         },
         onError: (error) => {
           setStreamingMessageId(null);
@@ -246,6 +293,37 @@ export function DashboardPage({ isDark, onToggleTheme }: DashboardPageProps) {
     );
   };
 
+  const handleFileUpload = (file: File) => {
+    setAttachedFile({ file, status: "uploading", progress: 0 });
+
+    uploadFileMutation.mutate(
+      {
+        file,
+        onProgress: (progress) => {
+          setAttachedFile((prev) =>
+            prev && prev.file === file ? { ...prev, progress } : prev,
+          );
+        },
+      },
+      {
+        onSuccess: () => {
+          setAttachedFile({ file, status: "uploaded", progress: 100 });
+          setNotice(`Uploaded "${file.name}" successfully.`);
+        },
+        onError: (error) => {
+          setAttachedFile({ file, status: "error" });
+          setNotice(
+            getApiErrorMessage(error, `Failed to upload "${file.name}".`),
+          );
+        },
+      },
+    );
+  };
+
+  const handleClearFile = () => {
+    setAttachedFile(null);
+  };
+
   const handleNewChat = () => {
     setActiveThreadId(null);
     setPendingNewMessages([]);
@@ -254,6 +332,49 @@ export function DashboardPage({ isDark, onToggleTheme }: DashboardPageProps) {
       setIsSidebarOpen(false);
     }
   };
+
+  const handleConfirmDeleteThread = () => {
+    if (!threadPendingDelete || deleteConversationMutation.isPending) return;
+    const { id } = threadPendingDelete;
+
+    deleteConversationMutation.mutate(id, {
+      onSuccess: (res) => {
+        setSessionMessagesByThread((prev) => {
+          if (!(id in prev)) return prev;
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        });
+
+        if (activeThreadId === id) {
+          setActiveThreadId(null);
+          setPendingNewMessages([]);
+          setStreamingMessageId(null);
+          setComposerValue("");
+        }
+
+        setThreadPendingDelete(null);
+        setNotice(res?.message || "Conversation deleted.");
+      },
+      onError: (error) => {
+        setThreadPendingDelete(null);
+        setNotice(
+          getApiErrorMessage(error, "Failed to delete conversation."),
+        );
+      },
+    });
+  };
+
+  useEffect(() => {
+    if (!threadPendingDelete) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !deleteConversationMutation.isPending) {
+        setThreadPendingDelete(null);
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [threadPendingDelete, deleteConversationMutation.isPending]);
 
   const handleSelectThread = (threadId: string) => {
     setSessionMessagesByThread((prev) => {
@@ -288,6 +409,18 @@ export function DashboardPage({ isDark, onToggleTheme }: DashboardPageProps) {
         onCloseMobile={() => setIsSidebarOpen(false)}
         onCollapseDesktop={() => setIsSidebarOpen(false)}
         onSelectThread={handleSelectThread}
+        onDeleteThread={(threadId) => {
+          const target = threads.find((t) => t.id === threadId);
+          setThreadPendingDelete({
+            id: threadId,
+            title: target?.title || "Untitled conversation",
+          });
+        }}
+        deletingThreadId={
+          deleteConversationMutation.isPending
+            ? (deleteConversationMutation.variables ?? null)
+            : null
+        }
         onNewChat={handleNewChat}
         onLogout={handleLogout}
         onActionPreview={setNotice}
@@ -448,6 +581,9 @@ export function DashboardPage({ isDark, onToggleTheme }: DashboardPageProps) {
                 onChange={setComposerValue}
                 onSubmit={handleSend}
                 onActionPreview={setNotice}
+                onFileUpload={handleFileUpload}
+                attachedFile={attachedFile}
+                onClearFile={handleClearFile}
                 isSending={sendMessageMutation.isPending}
               />
 
@@ -667,6 +803,9 @@ export function DashboardPage({ isDark, onToggleTheme }: DashboardPageProps) {
                   onChange={setComposerValue}
                   onSubmit={handleSend}
                   onActionPreview={setNotice}
+                  onFileUpload={handleFileUpload}
+                  attachedFile={attachedFile}
+                  onClearFile={handleClearFile}
                   isSending={sendMessageMutation.isPending}
                 />
               </div>
@@ -674,6 +813,65 @@ export function DashboardPage({ isDark, onToggleTheme }: DashboardPageProps) {
           </>
         )}
       </div>
+
+      {/* Delete conversation confirmation modal */}
+      {threadPendingDelete && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4 backdrop-blur-[2px]"
+          onClick={() => {
+            if (!deleteConversationMutation.isPending) {
+              setThreadPendingDelete(null);
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-chat-title"
+            onClick={(e) => e.stopPropagation()}
+            className="animate-fade-in-up w-full max-w-sm rounded-2xl border border-neutral-200 bg-white p-5 shadow-2xl dark:border-neutral-800 dark:bg-[#1a1a1a]"
+          >
+            <h2
+              id="delete-chat-title"
+              className="text-base font-semibold text-[#0d0d0d] dark:text-[#ececec]"
+            >
+              Delete chat?
+            </h2>
+            <p className="mt-2 text-sm leading-relaxed text-neutral-500 dark:text-neutral-400">
+              This will permanently delete{" "}
+              <span className="font-medium text-[#0d0d0d] dark:text-neutral-200">
+                {threadPendingDelete.title}
+              </span>{" "}
+              and all of its messages.
+            </p>
+            <div className="mt-5 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={deleteConversationMutation.isPending}
+                onClick={() => setThreadPendingDelete(null)}
+                className="h-9 rounded-xl border border-neutral-200 bg-white px-3.5 text-xs font-medium text-neutral-700 transition-colors hover:bg-neutral-100 disabled:opacity-60 dark:border-neutral-700 dark:bg-[#242424] dark:text-neutral-200 dark:hover:bg-[#2c2c2c] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleteConversationMutation.isPending}
+                onClick={handleConfirmDeleteThread}
+                className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-red-600 px-3.5 text-xs font-medium text-white transition-colors hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-70 cursor-pointer"
+              >
+                {deleteConversationMutation.isPending ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>Deleting...</span>
+                  </>
+                ) : (
+                  <span>Delete</span>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
